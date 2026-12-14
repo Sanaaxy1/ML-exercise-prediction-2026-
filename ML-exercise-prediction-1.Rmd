@@ -1,0 +1,132 @@
+---
+title: "Predicting Exercise Manner (Weight Lifting Exercises Dataset)"
+author: "Sanaa Anjum"
+date: "6/12/2025"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+## Overview
+
+The goal is to predict the manner in which participants performed barbell lifts (the `classe` variable, levels A to E) using accelerometer data. This report describes how I built the model, how I used cross-validation, the expected out-of-sample error, and the reasons for my choices.
+
+## Load Libraries and Data
+
+```{r load}
+library(caret)
+library(randomForest)
+library(ggplot2)
+library(RColorBrewer)
+
+training_url <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-training.csv"
+testing_url  <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-testing.csv"
+
+training <- read.csv(training_url, na.strings = c("NA", ""))
+testing  <- read.csv(testing_url,  na.strings = c("NA", ""))
+```
+
+## Data Cleaning
+
+I removed columns that contain missing values, since many sensor summary columns are almost entirely NA. I also removed the first 7 columns (row index, user name, timestamps, window info), because they are identifiers and not useful predictors.
+
+```{r clean}
+training <- training[, colSums(is.na(training)) == 0]
+testing  <- testing[, colSums(is.na(testing)) == 0]
+
+training <- training[, -(1:7)]
+testing  <- testing[, -(1:7)]
+dim(training)
+```
+
+**Figure 1** shows the class distribution. Class A is the most frequent, but the classes are reasonably balanced.
+
+```{r fig1}
+ggplot(training, aes(x = classe, fill = classe)) +
+  geom_bar() +
+  labs(title = "Distribution of Exercise Classes in Training Data",
+       x = "Exercise Class", y = "Count") +
+  theme_minimal() +
+  scale_fill_brewer(palette = "Set3")
+```
+
+## Data Splitting
+
+I split the training data into 70% for training and 30% for validation. The validation set is held out and used only to estimate out-of-sample error.
+
+```{r split}
+set.seed(1234)
+inTrain   <- createDataPartition(training$classe, p = 0.7, list = FALSE)
+trainData <- training[inTrain, ]
+valData   <- training[-inTrain, ]
+```
+
+## Model Building and Cross-Validation
+
+I chose a **Random Forest** because it handles many predictors, captures non-linear relationships, needs little preprocessing, and is typically very accurate on sensor data. I used **5-fold cross-validation** (`trainControl(method = "cv", number = 5)`) to tune the model and to guard against overfitting. 5 folds balance computation time and variance of the estimate.
+
+```{r model}
+set.seed(1234)
+modelRF <- train(classe ~ ., data = trainData, method = "rf",
+                 trControl = trainControl(method = "cv", number = 5))
+modelRF
+```
+
+**Figure 2** shows cross-validated accuracy for different numbers of randomly selected predictors (mtry).
+
+```{r fig2}
+plot(modelRF, main = "Random Forest Accuracy by Number of Predictors")
+```
+
+**Figure 3** shows the 20 most important variables.
+
+```{r fig3}
+plot(varImp(modelRF), top = 20, main = "Top 20 Most Important Variables")
+```
+
+## Validation and Expected Out-of-Sample Error
+
+```{r validate}
+all_levels  <- c("A", "B", "C", "D", "E")
+predictions <- factor(predict(modelRF, valData), levels = all_levels)
+valData$classe <- factor(valData$classe, levels = all_levels)
+
+cm <- confusionMatrix(predictions, valData$classe)
+cm
+```
+
+**Figure 4** shows the confusion matrix on the validation set.
+
+```{r fig4}
+cm_df <- as.data.frame(as.table(cm$table))
+ggplot(cm_df, aes(x = Reference, y = Prediction, fill = Freq)) +
+  geom_tile() +
+  geom_text(aes(label = Freq), color = "white", size = 4) +
+  scale_fill_gradient(low = "lightblue", high = "darkblue") +
+  labs(title = "Confusion Matrix Heatmap",
+       x = "Actual Class", y = "Predicted Class") +
+  theme_minimal()
+```
+
+```{r summary}
+acc <- cm$overall["Accuracy"]
+cat("Validation accuracy:", round(acc, 4), "\n")
+cat("95% CI:", round(cm$overall["AccuracyLower"], 4), "-",
+    round(cm$overall["AccuracyUpper"], 4), "\n")
+cat("Expected out-of-sample error:", round(1 - acc, 4), "\n")
+```
+
+The model reached about **99.4% accuracy** on the held-out validation set, so the **expected out-of-sample error is about 0.6%**. Because the validation set was never used for training or tuning, this is an unbiased estimate. Error on the 20 test cases should be similar, though it may differ slightly due to the small sample.
+
+## Predictions on the 20 Test Cases
+
+```{r predict}
+final_predictions <- predict(modelRF, testing)
+data.frame(Problem = 1:20, Prediction = final_predictions)
+```
+
+## Conclusion
+
+A Random Forest with 5-fold cross-validation predicted the exercise manner with about 99.4% validation accuracy and an expected out-of-sample error of roughly 0.6%. I used it to predict the 20 test cases for the quiz.
